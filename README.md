@@ -251,7 +251,8 @@ checks that a repository is in step with devtools:
   `[fetch] files` so there is a copy to compare with);
 - `.github/dependabot.yml` is what the `[dependabot]` table generates: GitHub Actions, then each
   `[[dependabot.update]]`, with a 3-day cooldown that exempts `jigkit` and `@jmerhar/*`. Each
-  update's minor and patch releases arrive as one weekly pull request, and its majors as another:
+  update's majors arrive as one weekly pull request, and everything else, version ranges widened
+  in a `pyproject.toml` included, as another:
   a `-majors` group to migrate by hand, or, with `majors = "merge"` (the default for GitHub
   Actions), a `-majors-auto` group that is merged once its checks pass. Security updates are not
   grouped;

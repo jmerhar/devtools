@@ -5,6 +5,13 @@ to the latest `v1.x.y`.
 
 ## Unreleased
 
+### Fixed
+
+- The generated `dependabot.yml` lists each update's majors group first and gives its own group
+  no update types, so the group takes every update but the majors. A widened version range has no
+  semver type, so it matched neither group and arrived as a pull request of its own, one per
+  package and directory.
+
 ## 1.8.0 — 2026-11-25
 
 ### Added

@@ -53,17 +53,14 @@ class TestDependabot:
             "    cooldown:\n"
             "      default-days: 3\n"
             "    groups:\n"
-            "      actions:\n"
-            "        patterns:\n"
-            '          - "*"\n'
-            "        update-types:\n"
-            '          - "minor"\n'
-            '          - "patch"\n'
             "      actions-majors-auto:\n"
             "        patterns:\n"
             '          - "*"\n'
             "        update-types:\n"
             '          - "major"\n'
+            "      actions:\n"
+            "        patterns:\n"
+            '          - "*"\n'
         )
 
     def test_each_update_with_its_options(self):
@@ -108,9 +105,17 @@ class TestDependabot:
             '      - dependency-name: "typescript"\n'
             '        update-types: ["version-update:semver-major"]\n'
             "    groups:\n"
+            "      frontend-majors:\n"
+            "        patterns:\n"
+            '          - "*"\n'
+            "        update-types:\n"
+            '          - "major"\n'
             "      frontend:\n"
+            "        patterns:\n"
+            '          - "*"\n'
+            "\n"
         ) in text
-        assert '      exclude:\n        - "jigkit"\n    groups:\n      backend:\n' in text
+        assert '      exclude:\n        - "jigkit"\n    groups:\n      backend-majors:\n' in text
         gradle = text.split('"gradle"')[1]
         assert "cooldown" not in gradle
         assert '      - dependency-name: "org.jetbrains.kotlin:*"\n    groups:' in gradle
