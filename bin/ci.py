@@ -53,9 +53,19 @@ Commands:
     ci.py pack      pack CI_SUITE's coverage files into coverage-<name>.tgz
     ci.py unpack DIR
                     unpack every coverage-*.tgz in DIR into the repository
+    ci.py record-digest DIR NAME
+                    write $DIGEST to DIR/NAME, for the images job to merge
+    ci.py merge IMAGE DIR
+                    publish the platform digests in DIR as one manifest list under the
+                    tags on $CI_TAGS (one per line), with $DOCKER (default docker)
 
 Images are pushed only from the default branch and from tags; anything else builds them without
 pushing, so an unmerged branch never replaces a published tag.
+
+An image that names platforms is built once per platform, each job on the runner that builds that
+platform natively, and pushed by digest; the images job then merges those digests into one manifest
+list under the image's tags. A platform without a native runner is built under QEMU emulation. An
+image that names no platforms is built once on the default runner and pushed under its tags.
 
 --since names the commit the event's changes are measured from: a push's previous head or a pull
 request's base. An image is built when the tree differs from that commit's in one of its paths,
@@ -113,6 +123,12 @@ SUITE_KEYS = {
     "timeout": int,
 }
 IMAGE_KEYS = {"image": str, "context": str, "dockerfile": str, "paths": list, "platforms": list}
+#: The runner that builds each platform natively, and the one that builds an image naming none.
+NATIVE_RUNNERS = {"linux/amd64": "ubuntu-24.04", "linux/arm64": "ubuntu-24.04-arm"}
+QEMU_RUNNER = "ubuntu-24.04"
+DEFAULT_RUNNER = "ubuntu-latest"
+#: A sha256 image digest, as docker reports it.
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 #: A platform docker buildx builds for: an OS, an architecture and an optional variant.
 PLATFORM = re.compile(r"linux/[a-z0-9]+(/v[0-9]+)?")
 TAGS = {
@@ -304,6 +320,59 @@ def platform_list(value: object, where: str) -> list[str]:
     return platforms
 
 
+def slug(text: str) -> str:
+    """Lower-case letters and digits, with runs of anything else as one dash: a name that is safe
+    in an artifact, a cache scope or a file name. No two dashes are adjacent, so "--" separates
+    the parts of a name built from several slugs without ambiguity."""
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def image_builds(entry: dict) -> list[dict]:
+    """The build jobs one planned image needs: one per platform, each pushing by digest, or a
+    single job that pushes the image's tags when it names no platforms."""
+    base = {"image": entry["image"], "context": entry["context"], "dockerfile": entry["dockerfile"]}
+    platforms = [p for p in entry["platforms"].split(",") if p]
+    name = slug(entry["image"])
+    if not platforms:
+        return [
+            {
+                **base,
+                "name": f"image {entry['image']}",
+                "platform": "",
+                "platforms": "",
+                "runner": DEFAULT_RUNNER,
+                "qemu": False,
+                "digest": False,
+                "artifact": "",
+                "cache": name,
+            }
+        ]
+    return [
+        {
+            **base,
+            "name": f"image {entry['image']} ({platform})",
+            "platform": platform,
+            "platforms": platform,
+            "runner": NATIVE_RUNNERS.get(platform, QEMU_RUNNER),
+            "qemu": platform not in NATIVE_RUNNERS,
+            "digest": True,
+            "artifact": f"digest--{name}--{slug(platform)}",
+            "cache": f"{name}-{slug(platform)}",
+        }
+        for platform in platforms
+    ]
+
+
+def merge_job(entry: dict) -> dict:
+    """The images job that merges one image's platform digests: it downloads the artifacts of
+    that image's build jobs, and no others."""
+    return {
+        "name": f"image {entry['image']}",
+        "image": entry["image"],
+        "pattern": f"digest--{slug(entry['image'])}--*",
+    }
+
+
 def image(table: object, n: int, platforms: list[str] | None = None) -> dict:
     """Check one [[ci.image]] table and fill in its defaults, among them the platforms it is
     built for: its own, or else those [ci] names; "" when neither does."""
@@ -406,6 +475,11 @@ def plan(
         images = [i for i in config["images"] if wanted(i, changed)]
     for entry in images:
         del entry["paths"]
+    names = [slug(entry["image"]) for entry in images]
+    if len(set(names)) != len(names):
+        raise CIError("[[ci.image]] names must differ in more than their punctuation")
+    builds = [build for entry in images for build in image_builds(entry)]
+    merges = [merge_job(entry) for entry in images if entry["platforms"] and push]
     build_args = ""
     if config["revision_arg"]:
         build_args = f"{config['revision_arg']}={os.environ.get('GITHUB_SHA', '')}"
@@ -417,8 +491,10 @@ def plan(
         "coverage": json.dumps(any(s["coverage"] for s in config["suites"])),
         "junit": ",".join(config["junit"]),
         "coverage_description": config["coverage_description"],
-        "images": json.dumps(images),
+        "builds": json.dumps(builds),
         "has_images": json.dumps(bool(images)),
+        "merges": json.dumps(merges),
+        "has_merges": json.dumps(bool(merges)),
         "push": json.dumps(push),
         "tags": "\n".join(TAGS[config["image_tags"]]),
         "build_args": build_args,
@@ -448,6 +524,65 @@ def _without_symlinks(member: tarfile.TarInfo) -> tarfile.TarInfo | None:
     unpacking refuses. Hard links stay: they name files inside the archive.
     """
     return None if member.issym() else member
+
+
+def record_digest(directory: Path, name: str, digest: str) -> Path:
+    """Write one platform build's digest where the images job finds it.
+
+    Args:
+        directory: Where the digests are gathered, created if absent.
+        name: The artifact's name, which is also the file's.
+        digest: The digest docker reported for the pushed platform image.
+
+    Returns:
+        The file written.
+
+    Raises:
+        CIError: If the digest is not a sha256 digest, or the name is not a plain file name.
+    """
+    if not DIGEST.fullmatch(digest):
+        raise CIError(f"{digest!r} is not a sha256 image digest")
+    if not name or "/" in name or name in {".", ".."}:
+        raise CIError(f"{name!r} is not a file name")
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / name
+    path.write_text(digest, encoding="utf-8")
+    return path
+
+
+def merge(image_name: str, directory: Path, tags: list[str], docker: str) -> list[str]:
+    """Publish an image's platform digests as one manifest list under its tags.
+
+    Args:
+        image_name: The image, without a tag.
+        directory: Holds one file per platform, each with that platform's image digest.
+        tags: The full image references to publish, each a tag of the image.
+        docker: The docker command.
+
+    Returns:
+        The command run.
+
+    Raises:
+        CIError: If there are no digests or tags, a digest is malformed, or docker fails.
+    """
+    if not tags:
+        raise CIError("no tags to publish; CI_TAGS is empty")
+    paths = sorted(p for p in directory.iterdir() if p.is_file()) if directory.is_dir() else []
+    if not paths:
+        raise CIError(f"no platform digests for {image_name} in {directory}")
+    refs = []
+    for path in paths:
+        digest = path.read_text(encoding="utf-8").strip()
+        if not DIGEST.fullmatch(digest):
+            raise CIError(f"{path.name} does not hold a sha256 image digest")
+        refs.append(f"{image_name}@{digest}")
+    command = [docker, "buildx", "imagetools", "create"]
+    for tag in tags:
+        command += ["-t", tag]
+    command += refs
+    if subprocess.run(command, check=False).returncode:
+        raise CIError(f"publishing {image_name} failed")
+    return command
 
 
 def pack(entry: dict, root: Path) -> Path:
@@ -505,6 +640,12 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("env")
     commands.add_parser("pack")
     commands.add_parser("unpack").add_argument("directory", type=Path)
+    recorder = commands.add_parser("record-digest")
+    recorder.add_argument("directory", type=Path)
+    recorder.add_argument("name")
+    publisher = commands.add_parser("merge")
+    publisher.add_argument("image")
+    publisher.add_argument("directory", type=Path)
     args = parser.parse_args(argv)
     root = Path.cwd()
     try:
@@ -520,6 +661,13 @@ def main(argv: list[str] | None = None) -> int:
                 f.write(write_env(current_suite()))
         elif args.command == "pack":
             print(f"ci: packed {pack(current_suite(), root).name}")
+        elif args.command == "record-digest":
+            digest = os.environ.get("DIGEST", "")
+            print(f"ci: wrote {record_digest(args.directory, args.name, digest)}")
+        elif args.command == "merge":
+            tags = [t for t in os.environ.get("CI_TAGS", "").splitlines() if t]
+            merge(args.image, args.directory, tags, os.environ.get("DOCKER", "docker"))
+            print(f"ci: published {args.image}")
         else:
             names = unpack(args.directory, root)
             print(f"ci: unpacked {', '.join(names) if names else 'no coverage archives'}")

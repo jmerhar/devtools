@@ -47,8 +47,10 @@ jobs:
       coverage: ${{ steps.plan.outputs.coverage }}
       junit: ${{ steps.plan.outputs.junit }}
       coverage_description: ${{ steps.plan.outputs.coverage_description }}
-      images: ${{ steps.plan.outputs.images }}
+      builds: ${{ steps.plan.outputs.builds }}
       has_images: ${{ steps.plan.outputs.has_images }}
+      merges: ${{ steps.plan.outputs.merges }}
+      has_merges: ${{ steps.plan.outputs.has_merges }}
       push: ${{ steps.plan.outputs.push }}
       tags: ${{ steps.plan.outputs.tags }}
       build_args: ${{ steps.plan.outputs.build_args }}
@@ -190,16 +192,18 @@ jobs:
           token: ${{ secrets.COVERAGE_PAGES_TOKEN }}
           description: ${{ needs.plan.outputs.coverage_description }}
 
-  images:
+  image:
     # Only after everything is green, so an image is never built from code whose checks failed.
-    # Pushed only from the default branch and tags (see bin/ci.py), and stopped by a cancel.
+    # Pushed only from the default branch and tags (see bin/ci.py), and stopped by a cancel. An
+    # image naming platforms is built once per platform, each on the runner that builds it
+    # natively, and pushed by digest; the images job publishes them together.
     needs: [plan, suite, coverage]
     if: >-
       !cancelled() && needs.plan.outputs.has_images == 'true'
       && contains(fromJSON('["success", "skipped"]'), needs.suite.result)
       && contains(fromJSON('["success", "skipped"]'), needs.coverage.result)
-    name: image ${{ matrix.image }}
-    runs-on: ubuntu-latest
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -207,15 +211,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.images) }}
+        include: ${{ fromJSON(needs.plan.outputs.builds) }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      # Platforms other than the runner's own are built under emulation.
+      - name: Fetch the shared tooling
+        run: ${{ inputs.fetcher }}
+
+      # A platform without a native runner is built under emulation.
       - uses: docker/setup-qemu-action@v4
-        if: matrix.platforms != ''
+        if: matrix.qemu
 
       - uses: docker/setup-buildx-action@v4
 
@@ -232,27 +239,109 @@ jobs:
           images: ${{ matrix.image }}
           tags: ${{ needs.plan.outputs.tags }}
 
-      - uses: docker/build-push-action@v7
+      - id: build
+        if: '!matrix.digest'
+        uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
-          platforms: ${{ matrix.platforms }}
           push: ${{ needs.plan.outputs.push == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: ${{ needs.plan.outputs.build_args }}
           provenance: ${{ needs.plan.outputs.provenance }}
           sbom: false
-          cache-from: type=gha,scope=${{ matrix.image }}
-          cache-to: ${{ needs.plan.outputs.push == 'true' && format('type=gha,mode=max,scope={0}', matrix.image) || '' }}
+          cache-from: type=gha,scope=${{ matrix.cache }}
+          cache-to: ${{ needs.plan.outputs.push == 'true' && format('type=gha,mode=max,scope={0}', matrix.cache) || '' }}
+
+      # Pushed by digest only: the images job gives the image its tags once every platform is in.
+      - id: build-digest
+        if: matrix.digest
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          platforms: ${{ matrix.platform }}
+          outputs: ${{ needs.plan.outputs.push == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', matrix.image) || '' }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: ${{ needs.plan.outputs.build_args }}
+          provenance: ${{ needs.plan.outputs.provenance }}
+          sbom: false
+          cache-from: type=gha,scope=${{ matrix.cache }}
+          cache-to: ${{ needs.plan.outputs.push == 'true' && format('type=gha,mode=max,scope={0}', matrix.cache) || '' }}
+
+      - name: Record the platform's digest
+        if: matrix.digest && needs.plan.outputs.push == 'true'
+        env:
+          DIGEST: ${{ steps.build-digest.outputs.digest }}
+        run: python3 "${{ inputs.tooling }}/bin/ci.py" record-digest "$RUNNER_TEMP/digests" "${{ matrix.artifact }}"
+
+      - uses: actions/upload-artifact@v7
+        if: matrix.digest && needs.plan.outputs.push == 'true'
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ runner.temp }}/digests/${{ matrix.artifact }}
+          if-no-files-found: error
+          retention-days: 1
+
+  images:
+    # The image's tags go on one manifest list of its platforms, once every platform built.
+    needs: [plan, suite, coverage, image]
+    if: >-
+      !cancelled() && needs.plan.outputs.has_merges == 'true'
+      && contains(fromJSON('["success", "skipped"]'), needs.suite.result)
+      && contains(fromJSON('["success", "skipped"]'), needs.coverage.result)
+      && needs.image.result == 'success'
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.merges) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Fetch the shared tooling
+        run: ${{ inputs.fetcher }}
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ matrix.image }}
+          tags: ${{ needs.plan.outputs.tags }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ${{ matrix.pattern }}
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+
+      - name: Publish the platforms under the image's tags
+        env:
+          CI_TAGS: ${{ steps.meta.outputs.tags }}
+          IMAGE: ${{ matrix.image }}
+        run: python3 "${{ inputs.tooling }}/bin/ci.py" merge "$IMAGE" "$RUNNER_TEMP/digests"
 
   release:
     # A version tag's GitHub release, once its images are published.
-    needs: [plan, suite, coverage, images]
+    needs: [plan, suite, coverage, image, images]
     if: >-
       !cancelled() && github.ref_type == 'tag' && needs.plan.outputs.github_release == 'true'
       && contains(fromJSON('["success", "skipped"]'), needs.suite.result)
       && contains(fromJSON('["success", "skipped"]'), needs.coverage.result)
+      && contains(fromJSON('["success", "skipped"]'), needs.image.result)
       && contains(fromJSON('["success", "skipped"]'), needs.images.result)
     runs-on: ubuntu-latest
     timeout-minutes: 10

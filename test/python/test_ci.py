@@ -340,14 +340,7 @@ paths = ["frontend/"]
         before = commit("backend/a.py", "a")
         commit("frontend/b.ts", "b")
         out = ci.plan(ci.load(), "push", before, **MAIN)
-        assert json.loads(out["images"]) == [
-            {
-                "image": "ghcr.io/x/web",
-                "context": ".",
-                "dockerfile": "./Dockerfile",
-                "platforms": "",
-            }
-        ]
+        assert [b["image"] for b in json.loads(out["builds"])] == ["ghcr.io/x/web"]
         assert (out["has_images"], out["push"]) == ("true", "true")
 
     def test_a_push_that_changes_no_image_builds_none(self, repo):
@@ -356,7 +349,68 @@ paths = ["frontend/"]
         before = commit("backend/a.py", "a")
         commit("docs/c.md", "c")
         out = ci.plan(ci.load(), "push", before, **MAIN)
-        assert (out["images"], out["has_images"]) == ("[]", "false")
+        assert (out["builds"], out["has_images"]) == ("[]", "false")
+
+    def test_an_image_with_platforms_is_built_once_per_platform_on_its_native_runner(self, repo):
+        repo(
+            '[ci]\nplatforms = ["linux/amd64", "linux/arm64"]\n'
+            '[[ci.image]]\nimage = "ghcr.io/x/app"\n'
+            '[[ci.image]]\nimage = "ghcr.io/x/api"\nplatforms = ["linux/arm/v7"]\n'
+            '[[ci.image]]\nimage = "ghcr.io/x/plain"\nplatforms = []\n'
+        )
+        out = ci.plan(ci.load(), "push", None, **MAIN)
+        builds = json.loads(out["builds"])
+        app = [b for b in builds if b["image"] == "ghcr.io/x/app"]
+        assert [(b["platform"], b["runner"], b["qemu"]) for b in app] == [
+            ("linux/amd64", "ubuntu-24.04", False),
+            ("linux/arm64", "ubuntu-24.04-arm", False),
+        ]
+        assert all(b["digest"] for b in app)
+        assert [b["name"] for b in app] == [
+            "image ghcr.io/x/app (linux/amd64)",
+            "image ghcr.io/x/app (linux/arm64)",
+        ]
+        [api] = [b for b in builds if b["image"] == "ghcr.io/x/api"]
+        assert (api["runner"], api["qemu"]) == ("ubuntu-24.04", True)
+        [plain] = [b for b in builds if b["image"] == "ghcr.io/x/plain"]
+        assert (plain["digest"], plain["runner"], plain["platform"]) == (False, "ubuntu-latest", "")
+        assert plain["name"] == "image ghcr.io/x/plain"
+
+    def test_each_platform_build_has_its_own_artifact_and_cache_scope(self, repo):
+        repo('[[ci.image]]\nimage = "ghcr.io/x/app"\nplatforms = ["linux/amd64", "linux/arm64"]\n')
+        builds = json.loads(ci.plan(ci.load(), "push", None, **MAIN)["builds"])
+        assert [b["artifact"] for b in builds] == [
+            "digest--ghcr-io-x-app--linux-amd64",
+            "digest--ghcr-io-x-app--linux-arm64",
+        ]
+        assert [b["cache"] for b in builds] == [
+            "ghcr-io-x-app-linux-amd64",
+            "ghcr-io-x-app-linux-arm64",
+        ]
+
+    def test_merges_only_the_images_with_platforms_and_only_when_pushing(self, repo):
+        repo(
+            '[[ci.image]]\nimage = "ghcr.io/x/app"\nplatforms = ["linux/amd64", "linux/arm64"]\n'
+            '[[ci.image]]\nimage = "ghcr.io/x/plain"\n'
+        )
+        pushed = ci.plan(ci.load(), "push", None, **MAIN)
+        assert json.loads(pushed["merges"]) == [
+            {
+                "name": "image ghcr.io/x/app",
+                "image": "ghcr.io/x/app",
+                "pattern": "digest--ghcr-io-x-app--*",
+            }
+        ]
+        assert pushed["has_merges"] == "true"
+        pull_request = ci.plan(ci.load(), "pull_request", None, "refs/pull/1/merge", "main")
+        assert (pull_request["merges"], pull_request["has_merges"]) == ("[]", "false")
+        # The platform builds still run on a pull request, to prove they build.
+        assert len(json.loads(pull_request["builds"])) == 3
+
+    def test_image_names_must_differ_in_more_than_punctuation(self, repo):
+        repo('[[ci.image]]\nimage = "ghcr.io/x/app"\n[[ci.image]]\nimage = "ghcr.io/x/app-"\n')
+        with pytest.raises(ci.CIError, match="must differ in more than their punctuation"):
+            ci.plan(ci.load(), "push", None, **MAIN)
 
     @pytest.mark.parametrize(
         ("event", "ref"),
@@ -372,7 +426,7 @@ paths = ["frontend/"]
         before = commit("docs/c.md", "c")
         commit("docs/d.md", "d")
         out = ci.plan(ci.load(), event, before, ref, "main")
-        assert len(json.loads(out["images"])) == 2
+        assert len(json.loads(out["builds"])) == 2
 
     @pytest.mark.parametrize(
         ("event", "ref", "push"),
@@ -579,3 +633,104 @@ def test_runs_as_a_script(repo):
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
     assert "has_suites=true" in result.stdout
+
+
+class TestPlatformDigests:
+    def test_slug_keeps_letters_and_digits_and_separates_the_rest(self):
+        assert ci.slug("ghcr.io/Jmerhar/evcc_smart-limit") == "ghcr-io-jmerhar-evcc-smart-limit"
+        assert ci.slug("linux/arm/v7") == "linux-arm-v7"
+        assert "--" not in ci.slug("a..b//c")
+
+    def test_records_a_digest_under_the_artifact_name(self, tmp_path):
+        digest = "sha256:" + "a" * 64
+        path = ci.record_digest(tmp_path / "digests", "digest--app--linux-arm64", digest)
+        assert path.read_text(encoding="utf-8") == digest
+        assert path.parent == tmp_path / "digests"
+
+    @pytest.mark.parametrize(
+        ("digest", "name", "message"),
+        [
+            ("sha256:short", "a", "is not a sha256 image digest"),
+            ("sha512:" + "a" * 128, "a", "is not a sha256 image digest"),
+            ("sha256:" + "a" * 64, "../escape", "is not a file name"),
+            ("sha256:" + "a" * 64, "", "is not a file name"),
+        ],
+    )
+    def test_refuses_a_bad_digest_or_name(self, tmp_path, digest, name, message):
+        with pytest.raises(ci.CIError, match=re.escape(message)):
+            ci.record_digest(tmp_path, name, digest)
+
+    @staticmethod
+    def stub_docker(tmp_path):
+        """A docker stand-in that writes its arguments to a log and exits with $STUB_STATUS."""
+        log = tmp_path / "docker.log"
+        stub = tmp_path / "docker"
+        stub.write_text(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + str(log) + "\nexit ${STUB_STATUS:-0}\n",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+        return stub, log
+
+    def test_publishes_every_platform_digest_under_each_tag(self, tmp_path, monkeypatch):
+        stub, log = self.stub_docker(tmp_path)
+        digests = tmp_path / "digests"
+        digests.mkdir()
+        (digests / "b").write_text("sha256:" + "b" * 64, encoding="utf-8")
+        (digests / "a").write_text("sha256:" + "a" * 64, encoding="utf-8")
+        # Whatever order the filesystem lists the files in, the manifest list is in name order.
+        listing = type(digests).iterdir
+        monkeypatch.setattr(type(digests), "iterdir", lambda self: reversed(list(listing(self))))
+        command = ci.merge(
+            "ghcr.io/x/app", digests, ["ghcr.io/x/app:1", "ghcr.io/x/app:edge"], str(stub)
+        )
+        assert command[1:4] == ["buildx", "imagetools", "create"]
+        assert command[4:8] == ["-t", "ghcr.io/x/app:1", "-t", "ghcr.io/x/app:edge"]
+        # Sorted by file name, so the manifest list is the same on every run.
+        assert command[8:] == [
+            "ghcr.io/x/app@sha256:" + "a" * 64,
+            "ghcr.io/x/app@sha256:" + "b" * 64,
+        ]
+        assert log.read_text(encoding="utf-8").split() == command[1:]
+
+    def test_refuses_to_publish_without_digests_or_tags(self, tmp_path):
+        stub, _ = self.stub_docker(tmp_path)
+        empty = tmp_path / "empty"
+        empty.mkdir()
+        with pytest.raises(ci.CIError, match="no platform digests"):
+            ci.merge("ghcr.io/x/app", empty, ["t"], str(stub))
+        with pytest.raises(ci.CIError, match="no platform digests"):
+            ci.merge("ghcr.io/x/app", tmp_path / "missing", ["t"], str(stub))
+        (empty / "x").write_text("not a digest", encoding="utf-8")
+        with pytest.raises(ci.CIError, match="does not hold a sha256"):
+            ci.merge("ghcr.io/x/app", empty, ["t"], str(stub))
+        with pytest.raises(ci.CIError, match="no tags to publish"):
+            ci.merge("ghcr.io/x/app", empty, [], str(stub))
+
+    def test_reports_a_failed_publish(self, tmp_path, monkeypatch):
+        stub, _ = self.stub_docker(tmp_path)
+        digests = tmp_path / "digests"
+        digests.mkdir()
+        (digests / "a").write_text("sha256:" + "a" * 64, encoding="utf-8")
+        monkeypatch.setenv("STUB_STATUS", "1")
+        with pytest.raises(ci.CIError, match="publishing ghcr.io/x/app failed"):
+            ci.merge("ghcr.io/x/app", digests, ["t"], str(stub))
+
+    def test_the_commands_the_workflow_runs(self, tmp_path, monkeypatch, capsys):
+        digest = "sha256:" + "c" * 64
+        monkeypatch.setenv("DIGEST", digest)
+        assert ci.main(["record-digest", str(tmp_path / "d"), "digest--app--linux-amd64"]) == 0
+        assert (tmp_path / "d" / "digest--app--linux-amd64").read_text() == digest
+        assert "ci: wrote" in capsys.readouterr().out
+
+        stub, log = self.stub_docker(tmp_path)
+        monkeypatch.setenv("DOCKER", str(stub))
+        monkeypatch.setenv("CI_TAGS", "ghcr.io/x/app:1\n\nghcr.io/x/app:edge\n")
+        assert ci.main(["merge", "ghcr.io/x/app", str(tmp_path / "d")]) == 0
+        assert "-t\nghcr.io/x/app:1\n-t\nghcr.io/x/app:edge\n" in log.read_text() + "\n"
+        assert "ci: published ghcr.io/x/app" in capsys.readouterr().out
+
+    def test_the_commands_report_a_refusal_with_status_1(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.delenv("DIGEST", raising=False)
+        assert ci.main(["record-digest", str(tmp_path), "a"]) == 1
+        assert "is not a sha256 image digest" in capsys.readouterr().err

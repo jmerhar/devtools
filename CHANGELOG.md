@@ -5,6 +5,14 @@ to the latest `v1.x.y`.
 
 ## Unreleased
 
+### Changed
+
+- An image built for several platforms is built once per platform, each on a native runner
+  (`ubuntu-24.04` for `linux/amd64`, `ubuntu-24.04-arm` for `linux/arm64`), instead of emulating
+  arm64 under QEMU, and the platform images are merged into one manifest list under the tags.
+  Platforms without a native runner still build under QEMU. An image naming no platforms is built
+  as before.
+
 ## 1.8.1 — 2026-11-29
 
 ### Fixed
