@@ -5,6 +5,8 @@ to the latest `v1.x.y`.
 
 ## Unreleased
 
+## 1.8.1 — 2026-11-29
+
 ### Fixed
 
 - The generated `dependabot.yml` lists each update's majors group first and gives its own group
