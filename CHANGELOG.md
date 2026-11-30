@@ -5,6 +5,8 @@ to the latest `v1.x.y`.
 
 ## Unreleased
 
+## 1.9.0 — 2026-11-30
+
 ### Changed
 
 - An image built for several platforms is built once per platform, each on a native runner
