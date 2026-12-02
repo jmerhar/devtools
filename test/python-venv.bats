@@ -191,7 +191,7 @@ uv_calls() {
 
 @test "recreates a virtualenv made from Homebrew's Python, even for the version named" {
   make_venv .venv 3.14.10
-  sed -i '' 's#home = .*#home = /opt/homebrew/opt/python@3.14/bin#' .venv/pyvenv.cfg
+  printf 'home = /opt/homebrew/opt/python@3.14/bin\nversion_info = 3.14.10\n' > .venv/pyvenv.cfg
   run_script bin/python-venv.sh
   [ "$status" -eq 0 ]
   [[ "$output" == *"recreating .venv for Python 3.14"* ]]
