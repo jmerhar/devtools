@@ -55,7 +55,8 @@ die() {
 : "${DEVTOOLS_BOOTSTRAP_PYTHON:=3.14}"
 # Prints the command, or fails when neither is available.
 config_python() {
-  if python3 -c 'import tomllib' >/dev/null 2>&1; then
+  # -I here too: a module of the same name in the repository must not decide which Python is used.
+  if python3 -I -c 'import tomllib' >/dev/null 2>&1; then
     echo python3
   elif command -v uv >/dev/null 2>&1; then
     echo "uv run --no-project --managed-python --python $DEVTOOLS_BOOTSTRAP_PYTHON -- python3"
