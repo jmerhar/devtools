@@ -17,6 +17,8 @@
 DEVTOOLS_DIR ?= .devtools
 DEVTOOLS_BIN ?= $(DEVTOOLS_DIR)/bin
 DEVTOOLS_FETCH ?= bin/devtools-fetch.sh
+# The interpreter the make targets that run Python use; make/python.mk names a virtualenv's.
+DEVTOOLS_PYTHON ?= python3
 
 # The coverage tooling from jmerhar/coverage, fetched when devtools.toml sets `coverage = true`:
 #   bash $(COVERAGE_TOOLING)/run-kcov.sh
@@ -40,10 +42,12 @@ devtools-update: ## Fetch the shared tooling at the ref devtools.toml pins
 coverage-tooling: devtools-update ## Fetch the shared coverage tooling
 
 devtools-check: ## Check the fetcher and the generated files are in step with devtools
-	@python3 $(DEVTOOLS_BIN)/devtools-check.py
+	@$(DEVTOOLS_PYTHON) $(DEVTOOLS_BIN)/devtools-check.py
 
 devtools-fix: ## Write .github/dependabot.yml and codecov.yml as devtools.toml generates them
-	@python3 $(DEVTOOLS_BIN)/devtools-check.py --fix
+	@$(DEVTOOLS_PYTHON) $(DEVTOOLS_BIN)/devtools-check.py --fix
 
 # The npm targets, when [fetch] files lists make/npm.mk.
 -include $(DEVTOOLS_DIR)/make/npm.mk
+# The Python targets, when [fetch] files lists make/python.mk.
+-include $(DEVTOOLS_DIR)/make/python.mk

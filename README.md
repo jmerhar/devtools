@@ -271,6 +271,57 @@ checks that a repository is in step with devtools:
 
 `make devtools-fix` writes the two generated files. The script's docstring lists every setting.
 
+## Python
+
+A repository declares its Python version once, in `.python-version` at its root, as major and
+minor, such as `3.14`. `make/python.mk` builds the virtualenv from it and checks the rest of the
+repository agrees; it is fetched by listing `make/python.mk`, `bin/python-venv.sh` and
+`bin/check-python.py` in `[fetch] files`, and `make` includes it as it includes `devtools.mk`:
+
+| Target | Does |
+|---|---|
+| `venv` | creates `.venv` with uv, from the version `.python-version` names; recreates it when it names another version or its interpreter no longer runs |
+| `check-python` | checks the Dockerfiles listed in `[python] dockerfiles`, the `requires-python` of the packages listed in `[python] pyprojects`, `[ci] python` and every `python-version` in `.github/workflows` agree with `.python-version` |
+
+A repository's install target depends on `venv` (`install: venv`). The recipes that run Python name
+the virtualenv's interpreter, and the fetched scripts run with `.venv/bin` first on `PATH`, so `python3`
+in them is the virtualenv's. The make targets that run Python use `DEVTOOLS_PYTHON`, which
+`make/python.mk` sets to the virtualenv's interpreter once it exists. Adding `python` to
+`[lint] checks` runs `check-python` in `make lint`.
+
+```toml
+[python]
+dockerfiles = ["Dockerfile"]
+pyprojects = ["backend/pyproject.toml"]
+```
+
+`bin/python-venv.sh` keeps an existing `.venv` only when its `pyvenv.cfg` records `version_info` naming
+the version and its interpreter runs. A virtualenv that does not record `version_info`, such as one
+made by `python -m venv`, is recreated. A symbolic link, or a directory with no `pyvenv.cfg`, is
+refused and left alone, because recreating a virtualenv clears the directory it names. Each suite's Python in the CI workflow is the one
+`.python-version` names, unless `[ci] python` overrides it.
+
+### uv
+
+uv installs the interpreters, so no Python on the machine is needed. Install uv with
+`brew install uv` or the standalone installer (`curl -LsSf https://astral.sh/uv/install.sh | sh`);
+either is a single binary that does not depend on Python. The config reader that `bin/devtools-fetch.sh`
+runs uses the first `python3` that reads TOML, and otherwise uv's managed Python at
+`DEVTOOLS_BOOTSTRAP_PYTHON` (default 3.14), so a fresh clone fetches on a machine with no Python.
+
+### Upgrading a repository's Python
+
+1. Branch from `main`.
+2. Change `.python-version`.
+3. Change the Dockerfile's base image (`FROM python:X.Y`) and any `python-version` in CI, or
+   point CI at `.python-version` with `python-version-file`.
+4. Run `make venv` and `make check` on the laptop. `check-python` accepts `requires-python` as
+   long as it admits the new version, so the requirement can lag the file.
+5. Run the container tests, if the repository has any.
+6. Deploy and watch the first run.
+7. Only once every dependency is confirmed on the new version, raise `requires-python` to match,
+   and run `make check-python` again.
+
 ## Config presets
 
 **`config/ruff.toml`** holds the shared ruff rules: line length 100, Python 3.14, the rule sets

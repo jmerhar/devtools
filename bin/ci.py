@@ -10,7 +10,7 @@ an image entry:
 
     [[ci.suite]]
     name = "backend"                         # letters, digits, . _ -; unique
-    python = true                            # set up Python ([ci] python, default 3.14)
+    python = true                            # set up Python ([ci] python, default .python-version)
     node = false                             # set up Node ([ci] node, default 24)
     cache = "~/apt-cache"                    # optional: a directory kept between runs
     setup = "bin/install-ocr.sh ~/apt-cache" # optional, run first
@@ -205,7 +205,7 @@ def load(path: str = "devtools.toml") -> dict:
         raise CIError(f"ci in {path} must be a table")
     check_keys(ci, CI_KEYS, "[ci]")
     plan = {
-        "python": ci.get("python", "3.14"),
+        "python": ci.get("python", default_python()),
         "node": ci.get("node", "24"),
         "junit": strings(ci.get("junit", []), "[ci] junit"),
         "coverage_description": ci.get("coverage_description", "Coverage report"),
@@ -297,6 +297,24 @@ def relative(path: str) -> bool:
 def prefix(path: str) -> str:
     """A configured path as git prints it: no leading ./ and no trailing slash."""
     return path.removeprefix("./").rstrip("/")
+
+
+def default_python() -> str:
+    """The Python version the suites run: the major and minor .python-version names, else 3.14.
+
+    Raises:
+        CIError: If the file does not hold a major and minor version.
+    """
+    path = Path(".python-version")
+    if not path.is_file():
+        return "3.14"
+    version = path.read_text(encoding="utf-8").strip()
+    if not re.fullmatch(r"\d+\.\d+", version):
+        raise CIError(
+            ".python-version must hold a major and minor version, such as 3.14; "
+            f"it holds {version!r}"
+        )
+    return version
 
 
 def platform_list(value: object, where: str) -> list[str]:

@@ -457,6 +457,21 @@ paths = ["frontend/"]
         assert out["has_images"] == "false"
         assert ci.plan(ci.load(), "push", None, **MAIN)["has_images"] == "true"
 
+    def test_the_suites_run_the_python_the_version_file_names(self, repo):
+        repo(BACKEND + LINT)
+        assert ci.plan(ci.load(), "push", None, **MAIN)["python"] == "3.14"
+        (Path(".python-version")).write_text("3.13\n", encoding="utf-8")
+        assert ci.plan(ci.load(), "push", None, **MAIN)["python"] == "3.13"
+        repo('[ci]\npython = "3.12"\n' + BACKEND + LINT)
+        assert ci.plan(ci.load(), "push", None, **MAIN)["python"] == "3.12"
+
+    @pytest.mark.parametrize("text", ["3.14\n3.13\n", "3\n", "", "python3.14\n"])
+    def test_refuses_a_version_file_that_is_not_major_and_minor(self, repo, text):
+        repo(BACKEND + LINT)
+        Path(".python-version").write_text(text, encoding="utf-8")
+        with pytest.raises(ci.CIError, match="must hold a major and minor version"):
+            ci.plan(ci.load(), "push", None, **MAIN)
+
     def test_image_settings(self, repo, monkeypatch):
         monkeypatch.setenv("GITHUB_SHA", "abc123")
         repo(

@@ -290,3 +290,59 @@ EOF
     [[ "$output" == *"[fetch] ref in devtools.toml is not a valid git ref"* ]]
   done
 }
+
+# A python3 stand-in without tomllib, so the fetcher falls back to uv.
+stub_python_without_tomllib() {
+  mkdir -p "$STUBS"
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$STUBS/python3"
+  chmod +x "$STUBS/python3"
+}
+
+@test "reads the config through uv's managed Python when python3 cannot read TOML" {
+  command -v python3 >/dev/null
+  REAL_PY="$(command -v python3)"
+  export REAL_PY
+  stub_python_without_tomllib
+  cat > "$STUBS/uv" <<'SH'
+#!/usr/bin/env bash
+echo "uv $*" >> "$STUB_LOG"
+while [ "$1" != "--" ]; do shift; done
+shift 2
+exec "$REAL_PY" "$@"
+SH
+  chmod +x "$STUBS/uv"
+  printf '[fetch]\n' > devtools.toml
+  PATH="$STUBS:$PATH" run_script fetch/devtools-fetch.sh
+  [ "$status" -eq 0 ]
+  grep -qx "uv run --no-project --managed-python --python 3.14 -- python3 -I - devtools.toml" "$STUB_LOG"
+}
+
+@test "the version uv fetches for the config reader is DEVTOOLS_BOOTSTRAP_PYTHON" {
+  REAL_PY="$(command -v python3)"
+  export REAL_PY
+  stub_python_without_tomllib
+  cat > "$STUBS/uv" <<'SH'
+#!/usr/bin/env bash
+echo "uv $*" >> "$STUB_LOG"
+while [ "$1" != "--" ]; do shift; done
+shift 2
+exec "$REAL_PY" "$@"
+SH
+  chmod +x "$STUBS/uv"
+  printf '[fetch]\n' > devtools.toml
+  DEVTOOLS_BOOTSTRAP_PYTHON=3.13 PATH="$STUBS:$PATH" run_script fetch/devtools-fetch.sh
+  [ "$status" -eq 0 ]
+  grep -q -- "--python 3.13 --" "$STUB_LOG"
+}
+
+@test "says what it needs when neither a Python that reads TOML nor uv is available" {
+  stub_python_without_tomllib
+  SHELL_ONLY="$BATS_TEST_TMPDIR/shell-only"
+  mkdir -p "$SHELL_ONLY"
+  ln -s "$(command -v bash)" "$SHELL_ONLY/bash"
+  printf '[fetch]\n' > devtools.toml
+  # Run directly: the coverage wrapper would look for kcov on this restricted PATH.
+  run env PATH="$STUBS:$SHELL_ONLY:/usr/bin:/bin" "$DEVTOOLS_ROOT/fetch/devtools-fetch.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"needs Python 3.11 or newer to read devtools.toml, or uv to fetch one"* ]]
+}

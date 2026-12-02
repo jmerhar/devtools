@@ -5,6 +5,18 @@ to the latest `v1.x.y`.
 
 ## Unreleased
 
+### Added
+
+- `make/python.mk`: `make venv` builds `.venv` with uv from the version `.python-version` names,
+  recreating it when it names another version or its interpreter no longer runs, and
+  `make check-python` checks the Dockerfiles, `requires-python` and CI agree with that version.
+  Included by `devtools.mk` when listed in `[fetch] files`, with `bin/python-venv.sh` and
+  `bin/check-python.py`.
+- `bin/check-python.py`, a `python` check for `[lint] checks`.
+- `[ci]` reads `.python-version` for its default Python; `[ci] python` still overrides it.
+- The fetcher reads `devtools.toml` with uv's managed Python when no `python3` reads TOML, so a
+  machine with no Python can fetch. `DEVTOOLS_BOOTSTRAP_PYTHON` names its version.
+
 ## 1.9.0 — 2026-11-30
 
 ### Changed

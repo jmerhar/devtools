@@ -18,6 +18,7 @@
 #   - version: version.py check, against the tag RELEASE_TAG names when it is set
 #   - compose: check-compose.sh
 #   - devtools: devtools-check.py, the fetcher and the generated files in step with devtools
+#   - python: check-python.py, the Python version the repository declares agrees with the rest
 #
 # Usage: .devtools/bin/lint.sh    (from the repository root)
 set -uo pipefail
@@ -30,10 +31,10 @@ ruff="${RUFF:-$(python3 "$here/devtools-config.py" --default ruff lint.ruff)}" |
 
 mapfile -t checks <<< "$checks_config"
 # Each check and the script beside this one it runs.
-declare -A needs=([ruff]=ci-ruff.sh [lockfile]=check-lockfile.sh [version]=version.py [compose]=check-compose.sh [devtools]=devtools-check.py)
+declare -A needs=([ruff]=ci-ruff.sh [lockfile]=check-lockfile.sh [version]=version.py [compose]=check-compose.sh [devtools]=devtools-check.py [python]=check-python.py)
 for check in "${checks[@]}"; do
   case "$check" in
-    shellcheck | ruff | lockfile | version | compose | devtools | "") ;;
+    shellcheck | ruff | lockfile | version | compose | devtools | python | "") ;;
     *)
       echo "lint: unknown check '$check' in [lint] checks" >&2
       exit 1
@@ -68,6 +69,7 @@ for check in "${checks[@]}"; do
     ruff) run "ruff" env RUFF="$ruff" "$here/ci-ruff.sh" ;;
     lockfile) run "lockfile registry" "$here/check-lockfile.sh" ;;
     version) run "versions agree" python3 "$here/version.py" check ${RELEASE_TAG:+"$RELEASE_TAG"} ;;
+    python) run "python version" python3 "$here/check-python.py" ;;
     compose) run "compose files parse" "$here/check-compose.sh" ;;
     devtools) run "in step with devtools" python3 "$here/devtools-check.py" ;;
   esac
