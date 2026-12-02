@@ -5,6 +5,8 @@ to the latest `v1.x.y`.
 
 ## Unreleased
 
+## 1.10.2 — 2026-12-02
+
 ## 1.10.1 — 2026-12-02
 
 ### Added
