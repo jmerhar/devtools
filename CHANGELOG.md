@@ -5,6 +5,8 @@ to the latest `v1.x.y`.
 
 ## Unreleased
 
+## 1.10.0 — 2026-12-02
+
 ### Added
 
 - `make/python.mk`: `make venv` builds `.venv` with uv from the version `.python-version` names,
