@@ -5,6 +5,15 @@ to the latest `v1.x.y`.
 
 ## Unreleased
 
+### Added
+
+- `UV` names the uv command the fetcher uses when no `python3` reads TOML.
+
+### Fixed
+
+- `make venv` recreates a virtualenv that was made from another installation's Python, or that has
+  no pip, instead of keeping it because its version matches.
+
 ## 1.10.0 — 2026-12-02
 
 ### Added

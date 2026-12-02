@@ -2,9 +2,10 @@
 # Create the repository's virtualenv from the Python version .python-version names, using uv and
 # uv's own managed interpreters, so the result never depends on whichever python3 the machine has.
 #
-# An existing virtualenv is kept when its interpreter is the version named and runs. Otherwise it is
-# recreated: a Python upgrade, a Homebrew update that removed the interpreter a virtualenv points at,
-# or a mix of versions left by a `uv run` all come out the same way. A directory without a
+# An existing virtualenv is kept when it is the version named, made from uv's Python, has pip, and
+# runs. Otherwise it is recreated: a Python upgrade, a Homebrew update that removed the interpreter a
+# virtualenv points at, a virtualenv made from Homebrew's Python, or a mix of versions left by a
+# `uv run` all come out the same way. A directory without a
 # pyvenv.cfg is not a virtualenv, so it is refused rather than removed.
 #
 # The virtualenv is created with pip, so `.venv/bin/pip` works as it always has.
@@ -32,14 +33,17 @@ version=$(tr -d '[:space:]' < "$version_file")
 [[ $version =~ ^[0-9]+\.[0-9]+$ ]] ||
   die "$version_file must hold a major and minor version, such as 3.14; it holds '$version'"
 
-# Whether the virtualenv exists, names the version (its patch level may differ) and has a working
-# interpreter.
+# Whether the virtualenv exists, names the version (its patch level may differ), was made from
+# uv's own Python rather than another installation, has pip, and has a working interpreter.
 usable() {
-  local found
+  local found home
   [ -f "$venv/pyvenv.cfg" ] || return 1
   found=$(sed -n 's/^version_info = //p' "$venv/pyvenv.cfg")
   # uv records major.minor; another installer may record the patch level too.
   [[ $found == "$version" || $found == "$version."* ]] || return 1
+  home=$(sed -n 's/^home = //p' "$venv/pyvenv.cfg")
+  [[ $home == */uv/python/* ]] || return 1
+  [ -x "$venv/bin/pip" ] || return 1
   "$venv/bin/python" -c 'import sys' >/dev/null 2>&1
 }
 

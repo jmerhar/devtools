@@ -22,7 +22,8 @@ case "$1" in
     while [ "$#" -gt 0 ]; do [ "$1" = --python ] && version="$2"; shift; done
     mkdir -p "$dir/bin"
     printf '#!/bin/sh\nexit 0\n' > "$dir/bin/python"; chmod +x "$dir/bin/python"
-    printf 'version_info = %s\n' "$version" > "$dir/pyvenv.cfg"
+    printf '#!/bin/sh\nexit 0\n' > "$dir/bin/pip"; chmod +x "$dir/bin/pip"
+    printf 'home = /stub/uv/python/cpython-3.14/bin\nversion_info = %s\n' "$version" > "$dir/pyvenv.cfg"
     exit 0 ;;
 esac
 exit 2

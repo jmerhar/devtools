@@ -296,8 +296,8 @@ pyprojects = ["backend/pyproject.toml"]
 ```
 
 `bin/python-venv.sh` keeps an existing `.venv` only when its `pyvenv.cfg` records `version_info` naming
-the version and its interpreter runs. A virtualenv that does not record `version_info`, such as one
-made by `python -m venv`, is recreated. A symbolic link, or a directory with no `pyvenv.cfg`, is
+the version, its `home` is uv's own Python, it has pip, and its interpreter runs. Anything else is
+recreated, including a virtualenv made by `python -m venv` or from Homebrew's Python. A symbolic link, or a directory with no `pyvenv.cfg`, is
 refused and left alone, because recreating a virtualenv clears the directory it names. Each suite's Python in the CI workflow is the one
 `.python-version` names, unless `[ci] python` overrides it.
 

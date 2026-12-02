@@ -32,7 +32,9 @@ case "$1" in
     mkdir -p "$dir/bin"
     printf '#!/bin/sh\nexit 0\n' > "$dir/bin/python"
     chmod +x "$dir/bin/python"
-    printf 'home = /stub\nversion_info = %s\n' "$version" > "$dir/pyvenv.cfg"
+    printf '#!/bin/sh\nexit 0\n' > "$dir/bin/pip"
+    chmod +x "$dir/bin/pip"
+    printf 'home = /stub/uv/python/cpython-3.14/bin\nversion_info = %s\n' "$version" > "$dir/pyvenv.cfg"
     exit 0 ;;
 esac
 exit 2
@@ -47,7 +49,9 @@ make_venv() {
   mkdir -p "$1/bin"
   printf '#!/bin/sh\nexit 0\n' > "$1/bin/python"
   chmod +x "$1/bin/python"
-  printf 'home = /stub\nversion_info = %s\n' "$2" > "$1/pyvenv.cfg"
+  printf '#!/bin/sh\nexit 0\n' > "$1/bin/pip"
+  chmod +x "$1/bin/pip"
+  printf 'home = /stub/uv/python/cpython-3.14/bin\nversion_info = %s\n' "$2" > "$1/pyvenv.cfg"
 }
 
 # How many calls to a uv subcommand were logged; zero when uv was never called.
@@ -183,4 +187,20 @@ uv_calls() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"takes one directory, not 2"* ]]
   [ ! -s "$STUB_LOG" ]
+}
+
+@test "recreates a virtualenv made from Homebrew's Python, even for the version named" {
+  make_venv .venv 3.14.10
+  sed -i '' 's#home = .*#home = /opt/homebrew/opt/python@3.14/bin#' .venv/pyvenv.cfg
+  run_script bin/python-venv.sh
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"recreating .venv for Python 3.14"* ]]
+}
+
+@test "recreates a virtualenv that has no pip" {
+  make_venv .venv 3.14
+  rm .venv/bin/pip
+  run_script bin/python-venv.sh
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"recreating .venv for Python 3.14"* ]]
 }

@@ -337,12 +337,8 @@ SH
 
 @test "says what it needs when neither a Python that reads TOML nor uv is available" {
   stub_python_without_tomllib
-  SHELL_ONLY="$BATS_TEST_TMPDIR/shell-only"
-  mkdir -p "$SHELL_ONLY"
-  ln -s "$(command -v bash)" "$SHELL_ONLY/bash"
   printf '[fetch]\n' > devtools.toml
-  # Run directly: the coverage wrapper would look for kcov on this restricted PATH.
-  run env PATH="$STUBS:$SHELL_ONLY:/usr/bin:/bin" "$DEVTOOLS_ROOT/fetch/devtools-fetch.sh"
+  PATH="$STUBS:$PATH" UV="$BATS_TEST_TMPDIR/no-such-uv" run_script fetch/devtools-fetch.sh
   [ "$status" -eq 1 ]
   [[ "$output" == *"needs Python 3.11 or newer to read devtools.toml, or uv to fetch one"* ]]
 }
