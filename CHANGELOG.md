@@ -5,6 +5,8 @@ to the latest `v1.x.y`.
 
 ## Unreleased
 
+## 1.10.1 — 2026-12-02
+
 ### Added
 
 - `UV` names the uv command the fetcher uses when no `python3` reads TOML.
