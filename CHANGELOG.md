@@ -14,7 +14,8 @@ to the latest `v1.x.y`.
 ### Fixed
 
 - `make venv` recreates a virtualenv that was made from another installation's Python, or that has
-  no pip, instead of keeping it because its version matches.
+  no pip, instead of keeping it because its version matches. "Uv's Python" is the directory uv
+  reports, so a CI runner, which keeps uv's Python elsewhere, keeps its own virtualenv.
 
 ## 1.10.0 — 2026-12-02
 

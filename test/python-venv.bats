@@ -10,11 +10,13 @@ setup() {
   : > "$STUB_LOG"
   STUBS="$BATS_TEST_TMPDIR/stubs"
   mkdir -p "$STUBS"
+  export STUB_UV_DIR=/stub/uv/python
   cat > "$STUBS/uv" <<'SH'
 #!/usr/bin/env bash
 echo "uv $*" >> "$STUB_LOG"
 case "$1" in
   python)
+    if [ "$2" = dir ]; then echo "$STUB_UV_DIR"; exit 0; fi
     [ -z "${STUB_INSTALL_FAILS:-}" ] || exit 3
     exit 0 ;;
   venv)
@@ -70,12 +72,22 @@ uv_calls() {
   [ -f .venv/pyvenv.cfg ]
 }
 
-@test "keeps a virtualenv that names the version and runs, without calling uv again" {
+@test "keeps a virtualenv that names the version and runs, without building another" {
   make_venv .venv 3.14.10
   run_script bin/python-venv.sh
   [ "$status" -eq 0 ]
   [[ "$output" == *".venv is Python 3.14"* ]]
-  [ ! -s "$STUB_LOG" ]
+  [ "$(uv_calls venv)" -eq 0 ]
+}
+
+@test "keeps a virtualenv made from uv's Python wherever uv keeps its managed Pythons" {
+  export STUB_UV_DIR=/runner/tool-cache/uv/python
+  make_venv .venv 3.14.10
+  sed -i.bak 's#home = .*#home = /runner/tool-cache/uv/python/cpython-3.14.10/bin#' .venv/pyvenv.cfg
+  run_script bin/python-venv.sh
+  [ "$status" -eq 0 ]
+  [[ "$output" == *".venv is Python 3.14"* ]]
+  [ "$(uv_calls venv)" -eq 0 ]
 }
 
 @test "accepts the major and minor version uv records" {

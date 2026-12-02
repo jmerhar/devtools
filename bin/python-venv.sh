@@ -34,15 +34,17 @@ version=$(tr -d '[:space:]' < "$version_file")
   die "$version_file must hold a major and minor version, such as 3.14; it holds '$version'"
 
 # Whether the virtualenv exists, names the version (its patch level may differ), was made from
-# uv's own Python rather than another installation, has pip, and has a working interpreter.
+# uv's managed Python rather than another installation, has pip, and has a working interpreter.
+# uv says where its managed Pythons are: that differs between a laptop and a CI runner.
 usable() {
-  local found home
+  local found home managed
   [ -f "$venv/pyvenv.cfg" ] || return 1
   found=$(sed -n 's/^version_info = //p' "$venv/pyvenv.cfg")
   # uv records major.minor; another installer may record the patch level too.
   [[ $found == "$version" || $found == "$version."* ]] || return 1
   home=$(sed -n 's/^home = //p' "$venv/pyvenv.cfg")
-  [[ $home == */uv/python/* ]] || return 1
+  managed=$("$uv" python dir 2>/dev/null) || return 1
+  [ -n "$managed" ] && [[ $home == "$managed"/* ]] || return 1
   [ -x "$venv/bin/pip" ] || return 1
   "$venv/bin/python" -c 'import sys' >/dev/null 2>&1
 }

@@ -7,6 +7,7 @@ load test_helper
 setup() {
   setup_repo
   export STUB_LOG="$BATS_TEST_TMPDIR/calls"
+  export STUB_UV_DIR=/stub/uv/python
   : > "$STUB_LOG"
   STUBS="$BATS_TEST_TMPDIR/stubs"
   mkdir -p "$STUBS" .devtools/make .devtools/bin
@@ -16,7 +17,9 @@ setup() {
 #!/usr/bin/env bash
 echo "uv $*" >> "$STUB_LOG"
 case "$1" in
-  python) exit 0 ;;
+  python)
+    if [ "$2" = dir ]; then echo "$STUB_UV_DIR"; exit 0; fi
+    exit 0 ;;
   venv)
     dir="${@: -1}"; version=""
     while [ "$#" -gt 0 ]; do [ "$1" = --python ] && version="$2"; shift; done
